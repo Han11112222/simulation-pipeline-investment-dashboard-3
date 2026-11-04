@@ -28,6 +28,8 @@ if "pw_error" not in st.session_state:
     st.session_state.pw_error = False
 if "pw_input" not in st.session_state:
     st.session_state.pw_input = ""
+if "reset_n" not in st.session_state:
+    st.session_state.reset_n = 0  # 잠글 때마다 증가 -> 키 없는 입력칸도 기본값으로 원복
 
 
 def try_unlock():
@@ -43,6 +45,7 @@ def do_lock():
     # 다시 잠글 때 개정 기준값으로 원복
     st.session_state.edit_unlocked = False
     st.session_state.pw_error = False
+    st.session_state.reset_n += 1
     for k, v in DEFAULTS.items():
         st.session_state[k] = v
 
@@ -206,12 +209,17 @@ with st.sidebar:
 
     st.subheader("📊 분석 기준")
     rate_pct = st.number_input("할인율 (%)", step=0.01, format="%.2f", key="rate_pct", disabled=locked)
-    tax_pct = st.number_input("법인세율+주민세율 (%)", value=22.0, step=0.1, format="%.1f")
+    tax_pct = st.number_input("법인세율+주민세율 (%)", value=22.0, step=0.1, format="%.1f",
+                              key=f"tax_pct_{st.session_state.reset_n}", disabled=locked)
     
-    # Net Zero 토글 활성화 여부에 따라 기본값 24년으로 세팅 및 잠금
+    # Net Zero 토글 활성화 시 기본값 24년으로 세팅 및 잠금 (일반 모드에서는 비밀번호 해제 시에만 수정 가능)
     default_period = 24 if net_zero_mode else 30
-    dep_period = st.number_input("감가상각 연수 (년)", value=default_period, step=1, disabled=net_zero_mode)
-    analysis_period = st.number_input("경제성 분석 연수 (년)", value=default_period, step=1, disabled=net_zero_mode)
+    dep_period = st.number_input("감가상각 연수 (년)", value=default_period, step=1,
+                                 key=f"dep_{net_zero_mode}_{st.session_state.reset_n}",
+                                 disabled=(net_zero_mode or locked))
+    analysis_period = st.number_input("경제성 분석 연수 (년)", value=default_period, step=1,
+                                      key=f"ana_{net_zero_mode}_{st.session_state.reset_n}",
+                                      disabled=(net_zero_mode or locked))
     
     st.subheader("💰 비용 단가 (개정 기준값)")
     c_maint = st.number_input("m당 연간 배관유지비 (원/m)", format="%d", step=1, key="c_maint", disabled=locked)
