@@ -7,6 +7,46 @@ import math
 # [설정] 페이지 기본
 st.set_page_config(page_title="신규배관 경제성 분석 Simulation ver3", layout="wide")
 
+# --------------------------------------------------------------------------
+# [설정] 개정 기준값(디폴트) 및 수정용 비밀번호
+# --------------------------------------------------------------------------
+EDIT_PASSWORD = "1234"
+DEFAULTS = {
+    "rate_pct": 5.86,      # 할인율 (IRR, %)
+    "c_maint": 8337,       # m당 연간 배관유지비 (원)
+    "c_adm_jeon": 17357,   # 전당 연간 일반관리비 (원)
+    "c_adm_m": 11870,      # m당 연간 판매관리비 (원)
+}
+
+# 세션 상태 초기화 (최초 1회만 디폴트값 세팅)
+for _k, _v in DEFAULTS.items():
+    if _k not in st.session_state:
+        st.session_state[_k] = _v
+if "edit_unlocked" not in st.session_state:
+    st.session_state.edit_unlocked = False
+if "pw_error" not in st.session_state:
+    st.session_state.pw_error = False
+if "pw_input" not in st.session_state:
+    st.session_state.pw_input = ""
+
+
+def try_unlock():
+    if st.session_state.pw_input == EDIT_PASSWORD:
+        st.session_state.edit_unlocked = True
+        st.session_state.pw_error = False
+    else:
+        st.session_state.pw_error = True
+    st.session_state.pw_input = ""
+
+
+def do_lock():
+    # 다시 잠글 때 개정 기준값으로 원복
+    st.session_state.edit_unlocked = False
+    st.session_state.pw_error = False
+    for k, v in DEFAULTS.items():
+        st.session_state[k] = v
+
+
 # [함수] 금융 계산 로직
 def manual_npv(rate, values):
     return sum(v / ((1 + rate) ** i) for i, v in enumerate(values))
@@ -150,8 +190,22 @@ st.markdown("---")
 # --------------------------------------------------------------------------
 with st.sidebar:
     st.header("⚙️ 분석 변수")
+
+    # ---- 기준값 수정 잠금/해제 ----
+    if st.session_state.edit_unlocked:
+        st.success("🔓 기준값 수정 모드 (잠금 시 개정 기준값으로 원복)")
+        st.button("🔒 잠금 및 기준값 원복", on_click=do_lock, use_container_width=True)
+    else:
+        st.info("🔒 개정 기준값이 적용되어 있습니다. 수정하려면 비밀번호를 입력하세요.")
+        st.text_input("비밀번호", type="password", key="pw_input", on_change=try_unlock)
+        st.button("🔑 수정 잠금 해제", on_click=try_unlock, use_container_width=True)
+        if st.session_state.pw_error:
+            st.error("❌ 비밀번호가 올바르지 않습니다.")
+
+    locked = not st.session_state.edit_unlocked
+
     st.subheader("📊 분석 기준")
-    rate_pct = st.number_input("할인율 (%)", value=6.15, step=0.01, format="%.2f")
+    rate_pct = st.number_input("할인율 (%)", step=0.01, format="%.2f", key="rate_pct", disabled=locked)
     tax_pct = st.number_input("법인세율+주민세율 (%)", value=22.0, step=0.1, format="%.1f")
     
     # Net Zero 토글 활성화 여부에 따라 기본값 24년으로 세팅 및 잠금
@@ -159,10 +213,10 @@ with st.sidebar:
     dep_period = st.number_input("감가상각 연수 (년)", value=default_period, step=1, disabled=net_zero_mode)
     analysis_period = st.number_input("경제성 분석 연수 (년)", value=default_period, step=1, disabled=net_zero_mode)
     
-    st.subheader("💰 비용 단가 (이전 기준값)")
-    c_maint = st.number_input("유지비 (원/m)", value=8222, format="%d")
-    c_adm_jeon = st.number_input("관리비 (원/전)", value=6209, format="%d")
-    c_adm_m = st.number_input("관리비 (원/m)", value=13605, format="%d")
+    st.subheader("💰 비용 단가 (개정 기준값)")
+    c_maint = st.number_input("m당 연간 배관유지비 (원/m)", format="%d", step=1, key="c_maint", disabled=locked)
+    c_adm_jeon = st.number_input("전당 연간 일반관리비 (원/전)", format="%d", step=1, key="c_adm_jeon", disabled=locked)
+    c_adm_m = st.number_input("m당 연간 판매관리비 (원/m)", format="%d", step=1, key="c_adm_m", disabled=locked)
     
     RATE = rate_pct / 100
     TAX = tax_pct / 100
@@ -293,7 +347,7 @@ if st.session_state.run_sim:
                                    sim_jeon, sim_basic_rev, RATE, TAX, dep_period, active_period, c_maint, c_adm_jeon, c_adm_m,
                                    effective_sales_price, effective_purchase_price)
         
-        # [핵심 수정] 절대 손익분기점(Break-Even) 등급을 역산하는 무한 시뮬레이션 엔진 탑재
+        # 절대 손익분기점(Break-Even) 등급을 역산하는 무한 시뮬레이션 엔진
         if use_meter_estimator and op_hours > 0:
             exact_grade = 0
             for g in range(1, 10001):  # 1등급부터 10000등급까지 가상 테스트
