@@ -116,6 +116,26 @@ def _supports_localized_number_format() -> bool:
         return False
 
 
+def show_wide_table(styled_df, df, label_cols=("구분",), px=115, label_px=210):
+    """연도별 표: 숫자(예: 261,304,451)가 잘리지 않도록 열 너비를 넉넉히 고정 (넘치면 가로 스크롤).
+       구버전 Streamlit(픽셀 너비/고정열 미지원)이면 'medium' 너비로 대체"""
+    def _cfg(num_w, lab_w, pin):
+        cfg = {}
+        for c in df.columns:
+            if c in label_cols:
+                cfg[c] = st.column_config.Column(c, width=lab_w, pinned=True) if pin else st.column_config.Column(c, width=lab_w)
+            else:
+                cfg[c] = st.column_config.Column(c, width=num_w)
+        return cfg
+    for num_w, lab_w, pin in ((px, label_px, True), (px, label_px, False), ("medium", "medium", False)):
+        try:
+            st.dataframe(styled_df, use_container_width=True, hide_index=True, column_config=_cfg(num_w, lab_w, pin))
+            return
+        except Exception:
+            continue
+    st.dataframe(styled_df, use_container_width=True, hide_index=True)
+
+
 def comma_input(label, value, key, min_value=0):
     default = int(round(float(value)))
     sig_k, val_k = key + "__def", key + "__val"
@@ -765,14 +785,14 @@ if st.session_state.run_sim:
                 npv_df = pd.DataFrame(npv_dict)
                 
                 st.markdown("#### 📝 연도별 손익 계산")
-                st.dataframe(pnl_df.style.format({y: "{:,.0f}" for y in years}), use_container_width=True, hide_index=True)
+                show_wide_table(pnl_df.style.format({y: "{:,.0f}" for y in years}), pnl_df)
 
                 st.markdown("<br>", unsafe_allow_html=True)
                 
                 st.markdown("#### 💰 NPV 및 IRR 평가")
                 format_dict = {"초기투자": "{:,.0f}"}
                 format_dict.update({y: "{:,.0f}" for y in years})
-                st.dataframe(npv_df.style.format(format_dict), use_container_width=True, hide_index=True)
+                show_wide_table(npv_df.style.format(format_dict), npv_df)
 
 
 # --------------------------------------------------------------------------
