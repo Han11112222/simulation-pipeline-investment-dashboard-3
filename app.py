@@ -392,7 +392,17 @@ with col2:
     else:
         sim_rev = int(sim_vol * sales_price_mj)
         sim_cost = int(sim_vol * purchase_price_mj)
-        st.info(f"💰 **가스 연간 판매액:** {sim_rev:,.0f} 원\n\n💸 **가스 연간 판매원가:** {sim_cost:,.0f} 원")
+        # 세 줄의 시작 위치를 맞추기 위해 아이콘 칸 너비를 고정한 안내 박스로 표시
+        _row = lambda ic, nm, v: (f"<div style='display:flex;align-items:center;'>"
+                                  f"<span style='display:inline-block;width:2.2em;'>{ic}</span>"
+                                  f"<span><b>{nm}:</b> {v:,.0f} 원</span></div>")
+        st.markdown(
+            "<div style='background:rgba(28,131,225,0.1);color:rgb(0,66,128);border-radius:0.5rem;"
+            "padding:1rem 1rem;line-height:2.1;'>"
+            + _row("💰", "가스 연간 판매액", sim_rev)
+            + _row("💸", "가스 연간 판매원가", sim_cost)
+            + _row("📈", "가스판매 수익", sim_rev - sim_cost)
+            + "</div>", unsafe_allow_html=True)
         effective_sales_price = sales_price_mj
         effective_purchase_price = purchase_price_mj
 
@@ -419,9 +429,7 @@ with col2:
     with profit_slot.container():
         st.markdown("##### 📊 연간 손익 요약 (간이)")
         _rows = [
-            ("가스 판매액 (매출)", sim_rev),
-            ("(−) 가스 판매원가 (원가)", -sim_cost),
-            ("**= 매출이익 (가스판매수익)**", _gas_profit),
+            ("**매출이익 (가스판매수익)**", _gas_profit),
             ("(+) 기본요금수익", sim_basic_rev),
             ("(−) 판관비 (배관유지비 + 일반관리비)", -(_sga_pipe + _sga_adm)),
         ]
@@ -508,7 +516,8 @@ if st.session_state.run_sim:
             st.subheader("🧐 NPV 산출 사유 분석 (사내 엑셀 기준)")
             st.markdown(f"""
             현재 {active_period}년 누적 NPV가 **{res['npv']:,.0f}원**으로 산출된 주요 구조는 다음과 같습니다:
-            1. **운영 수익성**: 연간 총수익 {res['margin']:,.0f}원 (= 가스판매수익 {sim_rev - sim_cost:,.0f}원 + 기본요금수익 {sim_basic_rev:,.0f}원)에서 판관비 합계 {res['sga']:,.0f}원(배관유지비 + 일반관리비)을 차감
+            1. **운영 수익성**: 연간 총수익 {res['margin']:,.0f}원  
+               (= 가스판매수익 {sim_rev - sim_cost:,.0f}원 + 기본요금수익 {sim_basic_rev:,.0f}원)에서 판관비 합계 {res['sga']:,.0f}원(배관유지비 + 일반관리비)을 차감
             2. **고정비 부담**: 매년 **{res['dep']:,.0f}원**의 감가상각비 발생 (최대 {dep_period}년)
             3. **현금흐름**: 초기(감가상각 기간)에는 **{res['first_ocf']:,.0f}원**의 세후 현금흐름 발생
             4. **미래 가치 누적**: 총 **{active_period}년** 간의 현금흐름이 할인율 {rate_pct}%로 할인되어 반영됨
