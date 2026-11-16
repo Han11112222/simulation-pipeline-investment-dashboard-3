@@ -37,6 +37,35 @@ STRONG_IRR_SPREAD_PCT = 2.0
 for _k, _v in DEFAULTS.items():
     if _k not in st.session_state:
         st.session_state[_k] = _v
+# 용도별 전당 월 사용량 표: 화면 맨 아래 표에서 수정하면 위 판매량 기본값에 반영 (세션 동안 유지)
+USAGE_COLS = {"취사용": "취사 단독 (MJ/월)", "개별난방용": "난방 겸용 (MJ/월)"}
+
+
+def _usage_default_df():
+    return pd.DataFrame({
+        "주택 유형": HOUSING_TYPES,
+        USAGE_COLS["취사용"]: [USAGE_MJ_PER_MONTH[h]["취사용"] for h in HOUSING_TYPES],
+        USAGE_COLS["개별난방용"]: [USAGE_MJ_PER_MONTH[h]["개별난방용"] for h in HOUSING_TYPES],
+    })
+
+
+if "usage_df" not in st.session_state:
+    st.session_state.usage_df = _usage_default_df()
+if "usage_reset_n" not in st.session_state:
+    st.session_state.usage_reset_n = 0
+
+
+def usage_mj(housing, gas_type):
+    """주택 유형·세부 용도의 전당 월 사용량(MJ/월). 표에 없으면 None"""
+    col = USAGE_COLS.get(gas_type)
+    if col is None or housing is None:
+        return None
+    row = st.session_state.usage_df[st.session_state.usage_df["주택 유형"] == housing]
+    if row.empty or pd.isna(row[col].iloc[0]):
+        return None
+    return float(row[col].iloc[0])
+
+
 if "edit_unlocked" not in st.session_state:
     st.session_state.edit_unlocked = False
 if "pw_error" not in st.session_state:
@@ -77,6 +106,14 @@ def _parse_num(txt):
         return float(str(txt).replace(",", "").replace(" ", "").strip())
     except Exception:
         return None
+
+
+def _supports_localized_number_format() -> bool:
+    try:
+        major, minor = (int(x) for x in st.__version__.split(".")[:2])
+        return (major, minor) >= (1, 45)
+    except Exception:
+        return False
 
 
 def comma_input(label, value, key, min_value=0):
@@ -362,9 +399,9 @@ with col2:
     
     if use_meter_estimator:
         default_vol_m3 = float(current_meter_grade * op_hours)
-    elif group_sel == "가정용" and USAGE_MJ_PER_MONTH.get(housing_type, {}).get(selected_gas_type) is not None:
+    elif group_sel == "가정용" and usage_mj(housing_type, selected_gas_type) is not None:
         # 가정용: 공급 전수 × 전당 월 사용량(MJ) × 12개월 (전수·주택유형을 바꾸면 기본값도 자동 갱신)
-        _mj_month = USAGE_MJ_PER_MONTH[housing_type][selected_gas_type]
+        _mj_month = usage_mj(housing_type, selected_gas_type)
         _default_mj = float(sim_jeon * _mj_month * 12)
         default_vol_m3 = _default_mj / 42.563
         st.caption(f"ℹ️ 기본 판매량: {housing_type} {selected_gas_type} 전당 월 {_mj_month:,.0f} MJ × 12개월 × {sim_jeon:,}전 "
@@ -605,6 +642,72 @@ if st.session_state.run_sim:
             with col_m3:
                 st.markdown("👉 **[안정 기준] 50년 경제성 만족**")
                 st.success(f"### **{req_vol_m3_50:,.0f} ㎥**\n\n≙ **{res['required_vol_50']:,.0f} MJ**")
+
+            # ── 간신히 경제성(30년 NPV ≥ 0)을 넘는 공급 전수 / 공사비 (다른 입력은 그대로 두고 하나씩만 변경) ──
+            def _npv_for(n_jeon=None, inv=None):
+                jeon, contrib, basic = sim_jeon, sim_contrib, sim_basic_rev
+                vol, rev, cost = sim_vol, sim_rev, sim_cost
+                if n_jeon is not None:                       # 전수를 바꾸면 전당 판매량·기본요금·분담금이 같은 비율로 변한다고 가정
+                    f = n_jeon / sim_jeon
+                    jeon = n_jeon
+                    vol, rev, cost = sim_vol * f, int(sim_rev * f), int(sim_cost * f)
+                    basic = sim_basic_rev * f
+                    contrib = int(n_jeon * meter_grade_input * 22730) if not use_manual_contrib else sim_contrib * f
+                r_ = calculate_simulation(sim_len, sim_inv if inv is None else inv, contrib, sim_other, vol, rev, cost,
+                                          jeon, basic, RATE, TAX, dep_period, analysis_period, c_maint, c_adm_jeon, c_adm_m,
+                                          effective_sales_price, effective_purchase_price)
+                return r_['npv_30']
+
+            def _krw(x):                                     # 123,400,000 → '1억 2,340만 원'
+                x = int(x)
+                eok, man = x // 100_000_000, (x % 100_000_000) // 10_000
+                parts = ([f"{eok:,}억"] if eok else []) + ([f"{man:,}만"] if man else [])
+                return (" ".join(parts) if parts else "0") + " 원"
+
+            st.markdown("#### 🎯 간신히 경제성(30년 NPV ≥ 0)을 넘는 조건 (약)")
+            be1, be2 = st.columns(2)
+            with be1:
+                st.markdown("👉 **최소 공급 전수 (약)**")
+                if not is_residential or sim_jeon <= 0:
+                    st.info("공급 전수가 판매량·분담금에 직접 연동되는 주택용에서, 전수를 입력하면 표시됩니다.")
+                else:
+                    _cap = 1_000_000
+                    _n1, _ncap = _npv_for(n_jeon=1), _npv_for(n_jeon=_cap)
+                    if _ncap <= _n1 or _ncap < 0:
+                        st.error("전수를 늘려도 NPV가 0 이상이 되지 않습니다. (전당 수익이 전당 비용보다 작음)")
+                    else:
+                        if _n1 >= 0:
+                            _n_min = 1
+                        else:
+                            _lo, _hi = 1, _cap                # _npv_for(_lo) < 0 <= _npv_for(_hi)
+                            while _hi - _lo > 1:
+                                _mid = (_lo + _hi) // 2
+                                if _npv_for(n_jeon=_mid) >= 0:
+                                    _hi = _mid
+                                else:
+                                    _lo = _mid
+                            _n_min = _hi
+                        _gap = sim_jeon - _n_min
+                        st.info(f"### **약 {_n_min:,} 전 이상**\n\n현재 {sim_jeon:,}전 ({'여유' if _gap >= 0 else '부족'} {abs(_gap):,}전)")
+            with be2:
+                st.markdown("👉 **최대 공사비 (약)**")
+                if _npv_for(inv=0) < 0:
+                    st.error("공사비가 0원이어도 NPV가 0 미만입니다. (수익 부족)")
+                else:
+                    _lo, _hi = 0.0, float(max(sim_inv, 1_000_000))
+                    while _npv_for(inv=_hi) >= 0 and _hi < 1e13:
+                        _lo, _hi = _hi, _hi * 2
+                    for _ in range(60):
+                        _mid = (_lo + _hi) / 2
+                        if _npv_for(inv=_mid) >= 0:
+                            _lo = _mid
+                        else:
+                            _hi = _mid
+                    _inv_max = int(_lo // 1_000_000 * 1_000_000)          # 100만 원 단위로 내림(보수적)
+                    _gap = _inv_max - sim_inv
+                    st.info(f"### **약 {_krw(_inv_max)} 이하**\n\n현재 {sim_inv:,}원 ({'여유' if _gap >= 0 else '초과'} {_krw(abs(_gap))})")
+            st.caption("※ 다른 입력값은 그대로 두고 전수 또는 공사비 하나만 바꿨을 때 30년 NPV가 0이 되는 경계값입니다. "
+                       "전수는 전당 판매량·기본요금·시설 분담금이 현재와 같은 비율로 늘어난다고 가정했고, 공사비는 100만 원 단위로 내림했습니다.")
         
         with chart_container:
             chart_data = pd.DataFrame({
@@ -690,24 +793,47 @@ for _name, _r in gas_rates.items():
         "기본요금 적용": "적용" if _r["is_residential"] else "미적용",
     })
 _ref_df = pd.DataFrame(_ref_rows)
+def _hl_rate_row(row):
+    if row["상품"] == selected_gas_type:                      # 현재 선택된 상품: 행 전체 노란색
+        return ["background-color:#FFE699;font-weight:700"] * len(row)
+    return ["background-color:#E6E8EC" if c in ("구분", "상품") else "" for c in row.index]   # 구분·상품 열: 회색
+
+
 st.dataframe(
-    _ref_df.style.format({"판매가격 (원/MJ)": "{:.4f}", "사입가격 (원/MJ)": "{:.4f}", "단위 판매수익 (원/MJ)": "{:.4f}"})
+    _ref_df.style.apply(_hl_rate_row, axis=1)
+          .format({"판매가격 (원/MJ)": "{:.4f}", "사입가격 (원/MJ)": "{:.4f}", "단위 판매수익 (원/MJ)": "{:.4f}"})
           .set_properties(**{"text-align": "center"})
           .set_table_styles([dict(selector="th", props=[("text-align", "center")])]),
     use_container_width=True, hide_index=True,
 )
-st.caption("※ 2026.8.1 기준, 2026.8.5 수정. 2026.8.18 이후 신규투자분부터 적용. 분석에 적용되는 단가는 좌측 사이드바의 '상품별 요금'에서 확인·수정할 수 있습니다.")
+st.caption("※ 2026.8.1 기준, 2026.8.5 수정. 2026.8.18 이후 신규투자분부터 적용. 분석에 적용되는 단가는 좌측 사이드바의 '상품별 요금'에서 확인·수정할 수 있습니다. "
+           "(회색 = 구분·상품 열, 노란색 = 현재 선택된 상품)")
 
-st.subheader("📚 참고자료: 용도별 전당 월 사용량 [MJ/월] — 가정용")
-_use_df = pd.DataFrame({
-    "주택 유형": HOUSING_TYPES,
-    "취사 단독 (MJ/월)": [USAGE_MJ_PER_MONTH[h]["취사용"] for h in HOUSING_TYPES],
-    "난방 겸용 (MJ/월)": [USAGE_MJ_PER_MONTH[h]["개별난방용"] for h in HOUSING_TYPES],
-})
-st.dataframe(
-    _use_df.style.format({"취사 단독 (MJ/월)": "{:,.1f}", "난방 겸용 (MJ/월)": "{:,.1f}"})
-           .set_properties(**{"text-align": "center"})
-           .set_table_styles([dict(selector="th", props=[("text-align", "center")])]),
-    use_container_width=True, hide_index=True,
+st.subheader("📚 참고자료: 용도별 전당 월 사용량 [MJ/월] — 가정용 (수정 가능)")
+
+
+def _usage_apply_edits():
+    _ss = st.session_state
+    _edits = _ss.get(f"usage_editor_{_ss.usage_reset_n}", {}).get("edited_rows", {})
+    _df = _ss.usage_df.copy()
+    for _ri, _ch in _edits.items():
+        for _col, _val in _ch.items():
+            if _col in _df.columns and _val is not None and float(_val) >= 0:
+                _df.loc[int(_ri), _col] = float(_val)
+    _ss.usage_df = _df
+
+
+def _usage_reset():
+    st.session_state.usage_df = _usage_default_df()
+    st.session_state.usage_reset_n += 1
+
+
+_usage_fmt = "localized" if _supports_localized_number_format() else "%d"
+st.data_editor(
+    st.session_state.usage_df, key=f"usage_editor_{st.session_state.usage_reset_n}", on_change=_usage_apply_edits,
+    hide_index=True, use_container_width=True, disabled=["주택 유형"],
+    column_config={c: st.column_config.NumberColumn(c, min_value=0, step=1, format=_usage_fmt) for c in USAGE_COLS.values()},
 )
-st.caption("※ 2026.8.1 기준, 2026.8.5 수정. 2026.8.18 이후 신규투자분부터 적용. 연간 판매량 기본값 = 전수 × 월 사용량 × 12개월.")
+st.button("↩️ 기본값(2026.8.1 기준)으로 되돌리기", on_click=_usage_reset)
+st.caption("※ 2026.8.1 기준, 2026.8.5 수정. 2026.8.18 이후 신규투자분부터 적용. 표의 숫자를 직접 고치면 위 '연간 판매량' 기본값에 바로 반영됩니다. "
+           "연간 판매량 기본값 = 전수 × 월 사용량 × 12개월.")
