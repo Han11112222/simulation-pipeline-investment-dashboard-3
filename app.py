@@ -18,9 +18,17 @@ DEFAULTS = {
     "c_adm_m": 11870,      # m당 연간 판매관리비 (원)
 }
 
-# 개별난방용(공동주택) 시뮬레이션 기본값 — 전수만 입력하면 아래 값이 자동 적용됨
+# 개별난방용 시뮬레이션 기본값 — 전수만 입력하면 아래 값이 자동 적용됨
 INDIV_DEFAULT_METER_GRADE = 4        # 계량기 등급 (보통 4등급)
-INDIV_DEFAULT_VOL_M3_PER_JEON = 700  # 전당 연간 판매량 (㎥/전/년) ※ 실제 평균 사용량에 맞게 수정하세요
+
+# 용도별 전당 월 사용량 [MJ/월] — 가정용 (2026.8.1 기준, 2026.8.5 수정, 2026.8.18 이후 신규투자분 적용)
+# 주택 유형 → {세부 용도: 월 사용량}  (취사용 = '취사 단독', 개별난방용 = '난방 겸용')
+HOUSING_TYPES = ["공동주택", "단독주택", "원룸"]
+USAGE_MJ_PER_MONTH = {
+    "공동주택": {"취사용": 179.0, "개별난방용": 2093.0},
+    "단독주택": {"취사용": 221.0, "개별난방용": 2255.0},
+    "원룸":     {"취사용": 191.0, "개별난방용": 1548.0},
+}
 
 # 세션 상태 초기화 (최초 1회만 디폴트값 세팅)
 for _k, _v in DEFAULTS.items():
@@ -176,10 +184,12 @@ with col_toggle:
     net_zero_mode = st.toggle("🌱 Net Zero 기준 (2050년, 24년 분석)", value=False)
 
 group_sel = st.radio("■ 용도 그룹", ["가정용", "일반용", "기타", "복합용도"], horizontal=True)
+housing_type = None
 
 if group_sel == "가정용":
-    selected_gas_type = st.selectbox("↳ 세부 용도 선택", ["취사용", "개별난방용", "중앙난방용(중집용)"])
+    selected_gas_type = st.selectbox("↳ 세부 용도 선택", ["취사용", "개별난방용", "중앙난방용(중집용)"], index=1)
     is_residential = gas_rates[selected_gas_type]["is_residential"]
+    housing_type = st.selectbox("↳ 주택 유형 선택 (용도별 전당 월 사용량 표 기준)", HOUSING_TYPES)
 elif group_sel == "일반용":
     selected_gas_type = st.selectbox("↳ 세부 용도 선택", ["영업용1(영업용)", "영업용2(목욕탕 등)", "업무난방용", "냉난방공조용(하절기외)", "냉난방공조용(하절기)"])
     is_residential = gas_rates[selected_gas_type]["is_residential"]
@@ -303,10 +313,13 @@ with col2:
     
     if use_meter_estimator:
         default_vol_m3 = float(current_meter_grade * op_hours)
-    elif is_indiv_heating:
-        # 개별난방용: 공급 전수 × 전당 기본 판매량 (전수를 바꾸면 기본값도 자동 갱신)
-        default_vol_m3 = float(sim_jeon * INDIV_DEFAULT_VOL_M3_PER_JEON)
-        st.caption(f"ℹ️ 개별난방용 기본 판매량: 공급 전수 × {INDIV_DEFAULT_VOL_M3_PER_JEON:,} ㎥/전 = **{default_vol_m3:,.0f} ㎥** (수정 가능)")
+    elif group_sel == "가정용" and USAGE_MJ_PER_MONTH.get(housing_type, {}).get(selected_gas_type) is not None:
+        # 가정용: 공급 전수 × 전당 월 사용량(MJ) × 12개월 (전수·주택유형을 바꾸면 기본값도 자동 갱신)
+        _mj_month = USAGE_MJ_PER_MONTH[housing_type][selected_gas_type]
+        _default_mj = float(sim_jeon * _mj_month * 12)
+        default_vol_m3 = _default_mj / 42.563
+        st.caption(f"ℹ️ 기본 판매량: {housing_type} {selected_gas_type} 전당 월 {_mj_month:,.0f} MJ × 12개월 × {sim_jeon:,}전 "
+                   f"= **{_default_mj:,.0f} MJ** (≈ {default_vol_m3:,.0f} ㎥, 수정 가능)")
     else:
         default_vol_m3 = 0.0
     
@@ -567,3 +580,17 @@ st.dataframe(
     use_container_width=True, hide_index=True,
 )
 st.caption("※ 참고용 표입니다. 분석에 적용되는 단가는 좌측 사이드바의 '상품별 요금'에서 확인·수정할 수 있습니다.")
+
+st.subheader("📚 참고자료: 용도별 전당 월 사용량 [MJ/월] — 가정용")
+_use_df = pd.DataFrame({
+    "주택 유형": HOUSING_TYPES,
+    "취사 단독 (MJ/월)": [USAGE_MJ_PER_MONTH[h]["취사용"] for h in HOUSING_TYPES],
+    "난방 겸용 (MJ/월)": [USAGE_MJ_PER_MONTH[h]["개별난방용"] for h in HOUSING_TYPES],
+})
+st.dataframe(
+    _use_df.style.format({"취사 단독 (MJ/월)": "{:,.1f}", "난방 겸용 (MJ/월)": "{:,.1f}"})
+           .set_properties(**{"text-align": "center"})
+           .set_table_styles([dict(selector="th", props=[("text-align", "center")])]),
+    use_container_width=True, hide_index=True,
+)
+st.caption("※ 2026.8.1 기준, 2026.8.5 수정. 2026.8.18 이후 신규투자분부터 적용. 연간 판매량 기본값 = 전수 × 월 사용량 × 12개월.")
