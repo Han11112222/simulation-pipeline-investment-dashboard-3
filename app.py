@@ -290,7 +290,7 @@ with st.sidebar:
     else:
         sales_price_mj = st.number_input("MJ당 판매가격 (원)", value=gas_rates[selected_gas_type]["sales"], format="%.4f")
         purchase_price_mj = st.number_input("MJ당 사입가격 (원)", value=gas_rates[selected_gas_type]["purchase"], format="%.4f")
-        st.caption(f"💡 현재 설정된 단위 마진: **{sales_price_mj - purchase_price_mj:.4f} 원/MJ**")
+        st.caption(f"💡 현재 설정된 단위 판매수익(판매가 − 사입가): **{sales_price_mj - purchase_price_mj:.4f} 원/MJ**")
 
 # --------------------------------------------------------------------------
 # [UI] 메인 화면 데이터 입력 및 분석
@@ -395,6 +395,8 @@ with col2:
         st.info(f"💰 **가스 연간 판매액:** {sim_rev:,.0f} 원\n\n💸 **가스 연간 판매원가:** {sim_cost:,.0f} 원")
         effective_sales_price = sales_price_mj
         effective_purchase_price = purchase_price_mj
+
+    profit_slot = st.empty()   # 연간 손익 요약 자리 (기본요금 수익이 정해진 뒤 아래에서 채움)
     
     st.markdown("---")
     
@@ -408,6 +410,30 @@ with col2:
         sim_basic_rev = 0
         st.info("해당 용도는 세대별 기본요금이 합산되지 않습니다.")
 
+    # ── 연간 손익 요약: 매출 − 원가 = 매출이익 → (+기본요금수익 − 판관비) = 영업이익(간이) ──
+    _gas_profit = sim_rev - sim_cost                                              # 매출이익 (가스판매수익)
+    _sga_pipe = sim_len * c_maint                                                 # 배관유지비
+    _sga_adm = sim_len * c_adm_m + sim_jeon * c_adm_jeon                          # 일반관리비(판매관리비)
+    _op_profit = _gas_profit + sim_basic_rev - _sga_pipe - _sga_adm               # 영업이익 (감가상각 전)
+    _dep_year = sim_inv / dep_period if dep_period > 0 else 0                     # 연 감가상각비
+    with profit_slot.container():
+        st.markdown("##### 📊 연간 손익 요약 (간이)")
+        _rows = [
+            ("가스 판매액 (매출)", sim_rev),
+            ("(−) 가스 판매원가 (원가)", -sim_cost),
+            ("**= 매출이익 (가스판매수익)**", _gas_profit),
+            ("(+) 기본요금수익", sim_basic_rev),
+            ("(−) 판관비 (배관유지비 + 일반관리비)", -(_sga_pipe + _sga_adm)),
+        ]
+        _md = "| 구분 | 금액 (원) |\n|:--|--:|\n" + "\n".join(f"| {n} | {v:,.0f} |" for n, v in _rows)
+        st.markdown(_md)
+        if _op_profit >= 0:
+            st.success(f"**영업이익 (감가상각 전): {_op_profit:,.0f} 원**")
+        else:
+            st.error(f"**영업이익 (감가상각 전): {_op_profit:,.0f} 원**")
+        st.caption(f"※ 감가상각비({_dep_year:,.0f}원/년)까지 차감한 세전이익은 {_op_profit - _dep_year:,.0f}원 "
+                   "(사내 엑셀의 '세전 수요개발 기대이익'). 세금·할인율은 반영하지 않은 단순 연간 수치입니다.")
+
 if "run_sim" not in st.session_state:
     st.session_state.run_sim = False
 
@@ -416,7 +442,7 @@ if st.button("🚀 경제성 분석 실행", type="primary"):
 
 if st.session_state.run_sim:
     if ((sim_rev - sim_cost) + sim_basic_rev) < 0:
-        st.warning("⚠️ 수익 정보(총 매출마진)를 확인해 주세요. (0 이상이어야 분석 가능합니다)")
+        st.warning("⚠️ 수익 정보(연간 총수익 = 가스판매수익 + 기본요금수익)를 확인해 주세요. (0 이상이어야 분석 가능합니다)")
     else:
         result_top_container = st.container()
         toggle_container = st.container()
@@ -453,7 +479,7 @@ if st.session_state.run_sim:
             if exact_grade > 0:
                 meter_est_placeholder.success(f"✨ 30년 경제성 만족 절대 최소 계량기: **{exact_grade} 등급** 이상 필요")
             else:
-                meter_est_placeholder.error("✨ 30년 경제성 만족 최소 계량기: 산출 불가 (초기 공사비 과대 또는 마진 부족)")
+                meter_est_placeholder.error("✨ 30년 경제성 만족 최소 계량기: 산출 불가 (초기 공사비 과대 또는 수익 부족)")
             
         with result_top_container:
             st.divider()
@@ -482,10 +508,10 @@ if st.session_state.run_sim:
             st.subheader("🧐 NPV 산출 사유 분석 (사내 엑셀 기준)")
             st.markdown(f"""
             현재 {active_period}년 누적 NPV가 **{res['npv']:,.0f}원**으로 산출된 주요 구조는 다음과 같습니다:
-            1. **운영 수익성**: 연간 총 마진({res['margin']:,.0f}원, *기본요금 수익 포함*) 대비 판관비 합계({res['sga']:,.0f}원) 차감
+            1. **운영 수익성**: 연간 총수익 {res['margin']:,.0f}원 (= 가스판매수익 {sim_rev - sim_cost:,.0f}원 + 기본요금수익 {sim_basic_rev:,.0f}원)에서 판관비 합계 {res['sga']:,.0f}원(배관유지비 + 일반관리비)을 차감
             2. **고정비 부담**: 매년 **{res['dep']:,.0f}원**의 감가상각비 발생 (최대 {dep_period}년)
             3. **현금흐름**: 초기(감가상각 기간)에는 **{res['first_ocf']:,.0f}원**의 세후 현금흐름 발생
-            4. **미래 가치 누적**: 총 **{active_period}년** 간의 현금흐름이 할인율 **{rate_pct}%**로 할인되어 반영됨
+            4. **미래 가치 누적**: 총 **{active_period}년** 간의 현금흐름이 할인율 {rate_pct}%로 할인되어 반영됨
             """)
 
             st.divider()
@@ -494,12 +520,12 @@ if st.session_state.run_sim:
             if res['is_zombie']:
                 st.error("🚨 이미 감가상각 종료 후 운영 적자가 발생하는 **좀비 배관** 상태입니다.")
             elif res['margin'] <= 0:
-                st.error("🚨 매출 마진 자체가 0 이하인 구조적 적자 상태입니다.")
+                st.error("🚨 연간 총수익(가스판매수익 + 기본요금수익) 자체가 0 이하인 구조적 적자 상태입니다.")
             elif res['zombie_threshold_pct'] == float('inf'):
                 st.success("✅ 유지관리비가 0원으로 설정되어 있어 좀비 배관 전락 위험이 없습니다.")
             else:
                 st.warning(f"⚠️ 현재 설정된 판관비(유지비+관리비)가 향후 **약 {res['zombie_threshold_pct']:,.1f}% 이상 상승**하면, 감가상각 종료 후 적자로 전환되는 **'좀비 배관'**이 됩니다.")
-                st.info(f"👉 **마진 방어선:** 총 마진({res['margin']:,.0f}원) = 판관비 합계({res['sga']:,.0f}원) + 잉여 마진({res['margin'] - res['sga']:,.0f}원)")
+                st.info(f"👉 **수익 방어선:** 연간 총수익({res['margin']:,.0f}원) = 판관비 합계({res['sga']:,.0f}원) + 잉여 수익({res['margin'] - res['sga']:,.0f}원)")
                 
             st.divider()
             
@@ -615,12 +641,12 @@ for _name, _r in gas_rates.items():
         "상품": _name,
         "판매가격 (원/MJ)": _r["sales"],
         "사입가격 (원/MJ)": _r["purchase"],
-        "단위 마진 (원/MJ)": _r["sales"] - _r["purchase"],
+        "단위 판매수익 (원/MJ)": _r["sales"] - _r["purchase"],
         "기본요금 적용": "적용" if _r["is_residential"] else "미적용",
     })
 _ref_df = pd.DataFrame(_ref_rows)
 st.dataframe(
-    _ref_df.style.format({"판매가격 (원/MJ)": "{:.4f}", "사입가격 (원/MJ)": "{:.4f}", "단위 마진 (원/MJ)": "{:.4f}"})
+    _ref_df.style.format({"판매가격 (원/MJ)": "{:.4f}", "사입가격 (원/MJ)": "{:.4f}", "단위 판매수익 (원/MJ)": "{:.4f}"})
           .set_properties(**{"text-align": "center"})
           .set_table_styles([dict(selector="th", props=[("text-align", "center")])]),
     use_container_width=True, hide_index=True,
