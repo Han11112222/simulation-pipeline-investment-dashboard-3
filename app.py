@@ -328,7 +328,7 @@ with col1:
         sim_contrib = comma_input("시설 분담금 (원)", 0, "in_contrib")
         current_meter_grade = sim_contrib / 22730 if sim_contrib > 0 else 0.0
         
-    sim_other = comma_input("기타 이익 (보조금, 원)", 0, "in_other")
+    sim_other = comma_input("기타 이익 (보조금, 원) ※ 당사 지원 시 −금액 입력", 0, "in_other", min_value=None)
     
     st.markdown("---")
     use_meter_estimator = st.toggle("💡 최소 계량기 등급 추정", value=False)
