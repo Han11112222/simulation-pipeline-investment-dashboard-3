@@ -296,11 +296,19 @@ with st.sidebar:
 # [UI] 메인 화면 데이터 입력 및 분석
 # --------------------------------------------------------------------------
 col1, col2 = st.columns(2)
+REQUIRED_KEYS = ["in_len", "in_inv", "in_jeon", "in_grade", "in_contrib"]   # 필수 입력 항목 (배경색 표시)
+REQUIRED_BG = "#FFF2B3"
+_req_css = ", ".join(f".st-key-{k} div[data-baseweb='input'], .st-key-{k} input" for k in REQUIRED_KEYS)
+
 with col1:
+    st.markdown(f"<style>{_req_css} {{ background-color: {REQUIRED_BG} !important; }}</style>", unsafe_allow_html=True)
     st.subheader("1. 투자 정보")
+    st.caption(f"🟨 노란색 배경 = 필수 입력 항목 (기타 이익은 선택 입력)")
     sim_len = comma_input("투자 길이 (m)", 0, "in_len")
     sim_inv = comma_input("총 공사비 (원)", 0, "in_inv")
     
+    sim_jeon = comma_input("공급 전수 (전)", 0, "in_jeon")
+
     use_manual_contrib = st.toggle("🔄 시설 분담금 수기 입력", value=False)
     
     if not use_manual_contrib:
@@ -308,15 +316,19 @@ with col1:
         meter_grade_input = comma_input("계량기 등급 입력", default_grade, "in_grade")
         if is_indiv_heating:
             st.caption(f"ℹ️ 개별난방용 기본 계량기 등급: **{INDIV_DEFAULT_METER_GRADE}등급** (필요 시 수정 가능)")
-        sim_contrib = int(meter_grade_input * 22730)
-        st.info(f"계산된 시설 분담금: **{sim_contrib:,.0f} 원** (등급 × 22,730원)")
+        # 주택용(전수 기준): 시설 분담금 = 공급 전수 × 계량기 등급 × 22,730원 / 그 외 용도: 등급 × 22,730원
+        contrib_units = sim_jeon if is_residential else 1
+        sim_contrib = int(contrib_units * meter_grade_input * 22730)
+        if is_residential:
+            st.info(f"계산된 시설 분담금: **{sim_contrib:,.0f} 원** ({sim_jeon:,}전 × {meter_grade_input:,.0f}등급 × 22,730원)")
+        else:
+            st.info(f"계산된 시설 분담금: **{sim_contrib:,.0f} 원** (등급 × 22,730원)")
         current_meter_grade = meter_grade_input
     else:
         sim_contrib = comma_input("시설 분담금 (원)", 0, "in_contrib")
         current_meter_grade = sim_contrib / 22730 if sim_contrib > 0 else 0.0
         
     sim_other = comma_input("기타 이익 (보조금, 원)", 0, "in_other")
-    sim_jeon = comma_input("공급 전수 (전)", 0, "in_jeon")
     
     st.markdown("---")
     use_meter_estimator = st.toggle("💡 최소 계량기 등급 추정", value=False)
@@ -423,7 +435,7 @@ if st.session_state.run_sim:
         if use_meter_estimator and op_hours > 0:
             exact_grade = 0
             for g in range(1, 10001):  # 1등급부터 10000등급까지 가상 테스트
-                test_contrib = int(g * 22730)
+                test_contrib = int(g * 22730 * (sim_jeon if is_residential else 1))
                 test_vol_m3 = float(g * op_hours)
                 test_vol_mj = test_vol_m3 * 42.563
                 test_rev = int(test_vol_mj * effective_sales_price)
