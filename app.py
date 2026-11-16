@@ -30,6 +30,9 @@ USAGE_MJ_PER_MONTH = {
     "원룸":     {"취사용": 191.0, "개별난방용": 1548.0},
 }
 
+# 투자 판정 기준: IRR이 할인율보다 이만큼(%p) 이상 높으면 '강력추천' (조정 가능)
+STRONG_IRR_SPREAD_PCT = 2.0
+
 # 세션 상태 초기화 (최초 1회만 디폴트값 세팅)
 for _k, _v in DEFAULTS.items():
     if _k not in st.session_state:
@@ -491,6 +494,39 @@ if st.session_state.run_sim:
             
         with result_top_container:
             st.divider()
+
+            # ── 투자 판정 배너 (강력추천 / 추천 / 보류필요) ──
+            #  · 보류 필요 : 30년 기준 NPV < 0
+            #  · 투자 추천 : 30년 기준 NPV ≥ 0 (단, 수익률 여유가 작거나 50년 기준 부족·좀비 배관 위험이 있으면 주의 표시)
+            #  · 강력 추천 : 30년 NPV ≥ 0 이고 IRR이 할인율보다 STRONG_IRR_SPREAD_PCT(%p) 이상 높으며,
+            #                50년 장기 기준 충족·좀비 배관 아님 (초기 순투자 ≤ 0 이라 IRR 계산이 불가한 경우는 IRR 조건 생략)
+            _npv30 = res['npv_30']
+            _ok30 = _npv30 >= 0
+            _ok50 = sim_vol >= res['required_vol_50']
+            _irr_txt = f" · IRR {res['irr'] * 100:.2f}%" if res['irr'] is not None else ""
+            _irr_strong = (res['irr'] is None) or (res['irr'] * 100 >= rate_pct + STRONG_IRR_SPREAD_PCT)
+            if _ok30 and _ok50 and _irr_strong and not res['is_zombie']:
+                _v_title, _v_icon, _v_fg, _v_bg = "투자 강력추천", "🌟", "#0B6E2E", "#DFF5E6"
+                _v_msg = f"30년 NPV {_npv30:,.0f}원{_irr_txt} (할인율 {rate_pct:.2f}% 대비 여유 충분) · 50년 장기 기준도 충족"
+            elif _ok30:
+                _notes = []
+                if res['is_zombie']:
+                    _notes.append("좀비 배관 위험(감가상각 종료 후 운영 적자)")
+                if not _ok50:
+                    _notes.append("50년 장기 기준 부족")
+                if not _irr_strong:
+                    _notes.append(f"수익률 여유 작음(할인율 {rate_pct:.2f}% 대비 +{STRONG_IRR_SPREAD_PCT:g}%p 미만)")
+                _v_title, _v_icon, _v_fg, _v_bg = "투자추천", "👍", "#0B4F9C", "#E1EEFC"
+                _v_msg = f"30년 기준 경제성 충족 · 30년 NPV {_npv30:,.0f}원{_irr_txt}" + (" · 주의: " + ", ".join(_notes) if _notes else "")
+            else:
+                _v_title, _v_icon, _v_fg, _v_bg = "투자 보류필요", "⛔", "#B3261E", "#FDE7E5"
+                _v_msg = f"30년 기준 NPV {_npv30:,.0f}원 (적자) · 판매량·투자비 등 조건 재검토 필요"
+            st.markdown(
+                f"<div style='background:{_v_bg};border:2px solid {_v_fg};border-radius:14px;padding:18px 24px;margin:6px 0 14px 0;'>"
+                f"<div style='font-size:34px;font-weight:800;color:{_v_fg};line-height:1.3;'>{_v_icon} {_v_title}</div>"
+                f"<div style='font-size:16px;color:{_v_fg};margin-top:4px;'>{_v_msg}</div></div>",
+                unsafe_allow_html=True)
+            st.caption(f"※ 판정 기준: 30년 NPV < 0 → 보류필요 / 30년 NPV ≥ 0 → 추천 / 추가로 IRR이 할인율보다 {STRONG_IRR_SPREAD_PCT:g}%p 이상 높고 50년 기준 충족·좀비 배관 아님 → 강력추천")
             
             if res['is_zombie']:
                 st.error("🧟‍♂️ **[주의] 좀비 배관 (가짜 흑자 구간) 감지!**\n\n초기 30년(감가상각 기간) 동안은 세금 혜택으로 인해 장부상 흑자를 띄지만, **감가상각이 종료되는 31년 차부터는 방패가 사라져 순수 운영 적자(마이너스)로 수직 낙하**하여 미래 세대에 엄청난 비용 부담을 주는 배관입니다. 아래 차트 위 **'장기분석 토글'**을 켜서 꺾이는 지점을 직접 확인해 보세요!")
