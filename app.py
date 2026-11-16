@@ -62,6 +62,40 @@ def do_lock():
         st.session_state[k] = v
 
 
+# [함수] 천단위 콤마 입력칸 (st.number_input은 콤마 표시를 지원하지 않아 텍스트 입력으로 대체)
+#  - 소수점 없이 정수로 표시·입력, 입력 후 Enter/포커스 이동 시 자동으로 1,234,567 형태로 정리
+#  - value(기본값)가 바뀌면(예: 공급 전수 변경) 입력칸도 새 기본값으로 갱신
+def _fmt_comma(v):
+    return f"{int(round(v)):,}"
+
+
+def _parse_num(txt):
+    try:
+        return float(str(txt).replace(",", "").replace(" ", "").strip())
+    except Exception:
+        return None
+
+
+def comma_input(label, value, key, min_value=0):
+    default = int(round(float(value)))
+    sig_k, val_k = key + "__def", key + "__val"
+    if key not in st.session_state or st.session_state.get(sig_k) != default:
+        st.session_state[sig_k] = default
+        st.session_state[val_k] = default
+        st.session_state[key] = _fmt_comma(default)
+
+    def _cb():
+        v = _parse_num(st.session_state[key])
+        if v is None or (min_value is not None and v < min_value):
+            v = st.session_state[val_k]          # 잘못된 입력은 직전 값으로 복원
+        v = int(round(v))
+        st.session_state[val_k] = v
+        st.session_state[key] = _fmt_comma(v)
+
+    st.text_input(label, key=key, on_change=_cb)
+    return st.session_state[val_k]
+
+
 # [함수] 금융 계산 로직
 def manual_npv(rate, values):
     return sum(v / ((1 + rate) ** i) for i, v in enumerate(values))
@@ -152,22 +186,22 @@ def calculate_simulation(sim_len, sim_inv, sim_contrib, sim_other, sim_vol, sim_
     }
 
 # --------------------------------------------------------------------------
-# [데이터] 상품별 요금 단가표 (25.8.1 기준)
+# [데이터] 상품별 요금 단가표 (2026.8.1 기준)
 # --------------------------------------------------------------------------
 gas_rates = {
-    "취사용": {"sales": 23.6361, "purchase": 20.8495, "is_residential": True},
-    "개별난방용": {"sales": 23.6361, "purchase": 20.8495, "is_residential": True},
-    "중앙난방용(중집용)": {"sales": 23.5981, "purchase": 20.8495, "is_residential": True},
-    "영업용1(영업용)": {"sales": 22.7841, "purchase": 19.0904, "is_residential": False},
-    "영업용2(목욕탕 등)": {"sales": 22.7841, "purchase": 19.0904, "is_residential": False},
-    "업무난방용": {"sales": 23.0759, "purchase": 19.3822, "is_residential": False},
-    "냉난방공조용(하절기외)": {"sales": 21.1556, "purchase": 17.4619, "is_residential": False},
-    "냉난방공조용(하절기)": {"sales": 13.8465, "purchase": 11.5064, "is_residential": False},
-    "산업용": {"sales": 18.4438, "purchase": 17.0729, "is_residential": False},
-    "연료전지": {"sales": 15.7417, "purchase": 14.8272, "is_residential": False},
-    "열병합": {"sales": 19.0972, "purchase": 16.3486, "is_residential": False},
-    "열전용설비(주택용 외)": {"sales": 21.9164, "purchase": 19.1677, "is_residential": False},
-    "수송용": {"sales": 21.3533, "purchase": 16.5919, "is_residential": False}
+    "취사용": {"sales": 23.7742, "purchase": 20.8495, "is_residential": True},
+    "개별난방용": {"sales": 23.7742, "purchase": 20.8495, "is_residential": True},
+    "중앙난방용(중집용)": {"sales": 23.7343, "purchase": 20.8495, "is_residential": True},
+    "영업용1(영업용)": {"sales": 22.9672, "purchase": 19.0904, "is_residential": False},
+    "영업용2(목욕탕 등)": {"sales": 22.9672, "purchase": 19.0904, "is_residential": False},
+    "업무난방용": {"sales": 29.4511, "purchase": 25.5743, "is_residential": False},
+    "냉난방공조용(하절기외)": {"sales": 27.5615, "purchase": 23.6847, "is_residential": False},
+    "냉난방공조용(하절기)": {"sales": 19.0525, "purchase": 16.5964, "is_residential": False},
+    "산업용": {"sales": 24.9694, "purchase": 23.5305, "is_residential": False},
+    "연료전지": {"sales": 23.0407, "purchase": 22.0808, "is_residential": False},
+    "열병합": {"sales": 26.3997, "purchase": 23.5149, "is_residential": False},
+    "열전용설비(주택용 외)": {"sales": 29.2176, "purchase": 26.3327, "is_residential": False},
+    "수송용": {"sales": 28.6304, "purchase": 22.9926, "is_residential": False}
 }
 
 # --------------------------------------------------------------------------
@@ -264,25 +298,25 @@ with st.sidebar:
 col1, col2 = st.columns(2)
 with col1:
     st.subheader("1. 투자 정보")
-    sim_len = st.number_input("투자 길이 (m)", value=0.0, step=1.0)
-    sim_inv = st.number_input("총 공사비 (원)", value=0, format="%d")
+    sim_len = comma_input("투자 길이 (m)", 0, "in_len")
+    sim_inv = comma_input("총 공사비 (원)", 0, "in_inv")
     
     use_manual_contrib = st.toggle("🔄 시설 분담금 수기 입력", value=False)
     
     if not use_manual_contrib:
         default_grade = float(INDIV_DEFAULT_METER_GRADE) if is_indiv_heating else 0.0
-        meter_grade_input = st.number_input("계량기 등급 입력", value=default_grade, step=1.0)
+        meter_grade_input = comma_input("계량기 등급 입력", default_grade, "in_grade")
         if is_indiv_heating:
             st.caption(f"ℹ️ 개별난방용 기본 계량기 등급: **{INDIV_DEFAULT_METER_GRADE}등급** (필요 시 수정 가능)")
         sim_contrib = int(meter_grade_input * 22730)
         st.info(f"계산된 시설 분담금: **{sim_contrib:,.0f} 원** (등급 × 22,730원)")
         current_meter_grade = meter_grade_input
     else:
-        sim_contrib = st.number_input("시설 분담금 (원)", value=0, format="%d")
+        sim_contrib = comma_input("시설 분담금 (원)", 0, "in_contrib")
         current_meter_grade = sim_contrib / 22730 if sim_contrib > 0 else 0.0
         
-    sim_other = st.number_input("기타 이익 (보조금, 원)", value=0, format="%d")
-    sim_jeon = st.number_input("공급 전수 (전)", value=0, step=1)
+    sim_other = comma_input("기타 이익 (보조금, 원)", 0, "in_other")
+    sim_jeon = comma_input("공급 전수 (전)", 0, "in_jeon")
     
     st.markdown("---")
     use_meter_estimator = st.toggle("💡 최소 계량기 등급 추정", value=False)
@@ -302,7 +336,7 @@ with col1:
         st.caption(f"ℹ️ 참고 연간 가동시간: **{op_hours} 시간**")
         
         if current_meter_grade > 0:
-            st.success(f"👉 **우측 '연간 판매량'에 예상치({current_meter_grade}등급 × {op_hours}시간)가 자동 기입되었습니다.**")
+            st.success(f"👉 **우측 '연간 판매량'에 예상치({current_meter_grade:,.0f}등급 × {op_hours:,}시간)가 자동 기입되었습니다.**")
             
         meter_est_placeholder = st.empty()
 
@@ -324,18 +358,18 @@ with col2:
         default_vol_m3 = 0.0
     
     if use_m3:
-        input_vol = st.number_input("연간 판매량 (㎥) - ⭐️제언된 목표량을 입력해보세요", value=default_vol_m3)
+        input_vol = comma_input("연간 판매량 (㎥) - ⭐️제언된 목표량을 입력해보세요", default_vol_m3, "in_vol_m3")
         sim_vol = input_vol * 42.563  
         st.caption(f"ℹ️ 환산 열량: **{sim_vol:,.0f} MJ** (적용 열량: 42.563 MJ/㎥)")
     else:
         default_vol_mj = default_vol_m3 * 42.563
-        sim_vol = st.number_input("연간 판매량 (MJ) - ⭐️제언된 목표량을 입력해보세요", value=default_vol_mj)
+        sim_vol = comma_input("연간 판매량 (MJ) - ⭐️제언된 목표량을 입력해보세요", default_vol_mj, "in_vol_mj")
         st.caption(f"ℹ️ 환산 부피: **{sim_vol / 42.563:,.0f} ㎥** (적용 열량: 42.563 MJ/㎥)")
     
     if group_sel == "복합용도":
         st.markdown("👉 **[복합용도] 가스 연간 판매액 및 판매원가 직접 입력**")
-        sim_rev = st.number_input("가스 연간 판매액 (원) 입력", value=0, format="%d")
-        sim_cost = st.number_input("가스 연간 판매원가 (원) 입력", value=0, format="%d")
+        sim_rev = comma_input("가스 연간 판매액 (원) 입력", 0, "in_rev")
+        sim_cost = comma_input("가스 연간 판매원가 (원) 입력", 0, "in_cost")
         
         if sim_vol > 0:
             effective_sales_price = sim_rev / sim_vol
@@ -354,7 +388,7 @@ with col2:
     
     if is_residential:
         st.markdown(f"**🏡 주택용 성격({selected_gas_type}) - 기본요금 적용 중**")
-        sim_basic_price = st.number_input("월 기본요금 단가 (원/전/월)", value=900, step=10, format="%d")
+        sim_basic_price = comma_input("월 기본요금 단가 (원/전/월)", 900, "in_basic")
         sim_basic_rev = sim_basic_price * sim_jeon * 12
         st.info(f"계산된 연간 기본요금 수익: **{sim_basic_rev:,.0f} 원**")
     else:
@@ -559,7 +593,7 @@ if st.session_state.run_sim:
 # [참고자료] 상품별 요금 단가표 (맨 하단)
 # --------------------------------------------------------------------------
 st.markdown("---")
-st.subheader("📚 참고자료: 상품별 요금 단가표 (25.8.1 기준)")
+st.subheader("📚 참고자료: 상품별 요금 단가표 (2026.8.1 기준)")
 _ref_rows = []
 for _name, _r in gas_rates.items():
     _ref_rows.append({
@@ -579,7 +613,7 @@ st.dataframe(
           .set_table_styles([dict(selector="th", props=[("text-align", "center")])]),
     use_container_width=True, hide_index=True,
 )
-st.caption("※ 참고용 표입니다. 분석에 적용되는 단가는 좌측 사이드바의 '상품별 요금'에서 확인·수정할 수 있습니다.")
+st.caption("※ 2026.8.1 기준, 2026.8.5 수정. 2026.8.18 이후 신규투자분부터 적용. 분석에 적용되는 단가는 좌측 사이드바의 '상품별 요금'에서 확인·수정할 수 있습니다.")
 
 st.subheader("📚 참고자료: 용도별 전당 월 사용량 [MJ/월] — 가정용")
 _use_df = pd.DataFrame({
