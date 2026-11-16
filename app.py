@@ -18,6 +18,10 @@ DEFAULTS = {
     "c_adm_m": 11870,      # m당 연간 판매관리비 (원)
 }
 
+# 개별난방용(공동주택) 시뮬레이션 기본값 — 전수만 입력하면 아래 값이 자동 적용됨
+INDIV_DEFAULT_METER_GRADE = 4        # 계량기 등급 (보통 4등급)
+INDIV_DEFAULT_VOL_M3_PER_JEON = 700  # 전당 연간 판매량 (㎥/전/년) ※ 실제 평균 사용량에 맞게 수정하세요
+
 # 세션 상태 초기화 (최초 1회만 디폴트값 세팅)
 for _k, _v in DEFAULTS.items():
     if _k not in st.session_state:
@@ -186,6 +190,9 @@ else:
     selected_gas_type = "복합용도 (수기입력)"
     is_residential = st.checkbox("↳ 주택용 세대 기본요금 포함 여부 (체크 시 하단에 기본요금 활성화)", value=False)
 
+# 가정용 > 개별난방용: 계량기 4등급·전당 판매량 기본값을 적용하는 케이스
+is_indiv_heating = (group_sel == "가정용" and selected_gas_type == "개별난방용")
+
 st.markdown("---")
 
 # --------------------------------------------------------------------------
@@ -253,7 +260,10 @@ with col1:
     use_manual_contrib = st.toggle("🔄 시설 분담금 수기 입력", value=False)
     
     if not use_manual_contrib:
-        meter_grade_input = st.number_input("계량기 등급 입력", value=0.0, step=1.0)
+        default_grade = float(INDIV_DEFAULT_METER_GRADE) if is_indiv_heating else 0.0
+        meter_grade_input = st.number_input("계량기 등급 입력", value=default_grade, step=1.0)
+        if is_indiv_heating:
+            st.caption(f"ℹ️ 개별난방용 기본 계량기 등급: **{INDIV_DEFAULT_METER_GRADE}등급** (필요 시 수정 가능)")
         sim_contrib = int(meter_grade_input * 22730)
         st.info(f"계산된 시설 분담금: **{sim_contrib:,.0f} 원** (등급 × 22,730원)")
         current_meter_grade = meter_grade_input
@@ -291,7 +301,14 @@ with col2:
     
     use_m3 = st.toggle("🔄 단위 환산 (㎥ 입력 활성화)", value=True)
     
-    default_vol_m3 = float(current_meter_grade * op_hours) if use_meter_estimator else 0.0
+    if use_meter_estimator:
+        default_vol_m3 = float(current_meter_grade * op_hours)
+    elif is_indiv_heating:
+        # 개별난방용: 공급 전수 × 전당 기본 판매량 (전수를 바꾸면 기본값도 자동 갱신)
+        default_vol_m3 = float(sim_jeon * INDIV_DEFAULT_VOL_M3_PER_JEON)
+        st.caption(f"ℹ️ 개별난방용 기본 판매량: 공급 전수 × {INDIV_DEFAULT_VOL_M3_PER_JEON:,} ㎥/전 = **{default_vol_m3:,.0f} ㎥** (수정 가능)")
+    else:
+        default_vol_m3 = 0.0
     
     if use_m3:
         input_vol = st.number_input("연간 판매량 (㎥) - ⭐️제언된 목표량을 입력해보세요", value=default_vol_m3)
@@ -523,3 +540,30 @@ if st.session_state.run_sim:
                 format_dict = {"초기투자": "{:,.0f}"}
                 format_dict.update({y: "{:,.0f}" for y in years})
                 st.dataframe(npv_df.style.format(format_dict), use_container_width=True, hide_index=True)
+
+
+# --------------------------------------------------------------------------
+# [참고자료] 상품별 요금 단가표 (맨 하단)
+# --------------------------------------------------------------------------
+st.markdown("---")
+st.subheader("📚 참고자료: 상품별 요금 단가표 (25.8.1 기준)")
+_ref_rows = []
+for _name, _r in gas_rates.items():
+    _ref_rows.append({
+        "구분": "가정용" if _name in ("취사용", "개별난방용", "중앙난방용(중집용)")
+                else ("일반용" if _name in ("영업용1(영업용)", "영업용2(목욕탕 등)", "업무난방용",
+                                            "냉난방공조용(하절기외)", "냉난방공조용(하절기)") else "기타"),
+        "상품": _name,
+        "판매가격 (원/MJ)": _r["sales"],
+        "사입가격 (원/MJ)": _r["purchase"],
+        "단위 마진 (원/MJ)": _r["sales"] - _r["purchase"],
+        "기본요금 적용": "적용" if _r["is_residential"] else "미적용",
+    })
+_ref_df = pd.DataFrame(_ref_rows)
+st.dataframe(
+    _ref_df.style.format({"판매가격 (원/MJ)": "{:.4f}", "사입가격 (원/MJ)": "{:.4f}", "단위 마진 (원/MJ)": "{:.4f}"})
+          .set_properties(**{"text-align": "center"})
+          .set_table_styles([dict(selector="th", props=[("text-align", "center")])]),
+    use_container_width=True, hide_index=True,
+)
+st.caption("※ 참고용 표입니다. 분석에 적용되는 단가는 좌측 사이드바의 '상품별 요금'에서 확인·수정할 수 있습니다.")
