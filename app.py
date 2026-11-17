@@ -30,6 +30,9 @@ USAGE_MJ_PER_MONTH = {
     "원룸":     {"취사용": 191.0, "개별난방용": 1548.0},
 }
 
+# 기준열량 (MJ/㎥): 도시가스협회 공문 기준 42.48 (10,145 kcal × 4.1868 / 1,000), 2022.7.1 ~ 2027.6.30 적용 — 사내 엑셀과 동일
+HEAT_MJ_PER_M3 = 42.48
+
 # 투자 판정 기준: IRR이 할인율보다 이만큼(%p) 이상 높으면 '강력추천' (조정 가능)
 STRONG_IRR_SPREAD_PCT = 2.0
 
@@ -181,7 +184,7 @@ def calculate_simulation(sim_len, sim_inv, sim_contrib, sim_other, sim_vol, sim_
     for year in range(1, int(analysis_period) + 1):
         current_dep = annual_depreciation if year <= dep_period else 0
         current_ebit = margin_total - cost_sga - current_dep
-        current_ni = current_ebit * (1 - tax)
+        current_ni = math.trunc(current_ebit * (1 - tax))   # 엑셀 ROUNDDOWN(세전이익×(1−세율), 0)과 동일
         current_ocf = current_ni + current_dep
         
         flows.append(current_ocf)
@@ -417,26 +420,29 @@ with col2:
     
     use_m3 = st.toggle("🔄 단위 환산 (㎥ 입력 활성화)", value=True)
     
+    # 기본 판매량은 MJ를 기준값으로 보관 (㎥로 바꿨다가 되돌릴 때 생기는 반올림 오차 방지 → 사내 엑셀과 동일한 값)
     if use_meter_estimator:
-        default_vol_m3 = float(current_meter_grade * op_hours)
+        default_vol_mj_exact = float(current_meter_grade * op_hours) * HEAT_MJ_PER_M3
     elif group_sel == "가정용" and usage_mj(housing_type, selected_gas_type) is not None:
         # 가정용: 공급 전수 × 전당 월 사용량(MJ) × 12개월 (전수·주택유형을 바꾸면 기본값도 자동 갱신)
         _mj_month = usage_mj(housing_type, selected_gas_type)
-        _default_mj = float(sim_jeon * _mj_month * 12)
-        default_vol_m3 = _default_mj / 42.563
+        default_vol_mj_exact = float(int(sim_jeon * _mj_month * 12))
         st.caption(f"ℹ️ 기본 판매량: {housing_type} {selected_gas_type} 전당 월 {_mj_month:,.0f} MJ × 12개월 × {sim_jeon:,}전 "
-                   f"= **{_default_mj:,.0f} MJ** (≈ {default_vol_m3:,.0f} ㎥, 수정 가능)")
+                   f"= **{default_vol_mj_exact:,.0f} MJ** (≈ {int(default_vol_mj_exact / HEAT_MJ_PER_M3):,} ㎥, 수정 가능)")
     else:
-        default_vol_m3 = 0.0
-    
+        default_vol_mj_exact = 0.0
+    default_vol_m3 = int(default_vol_mj_exact / HEAT_MJ_PER_M3)      # 엑셀 INT(MJ ÷ 열량)와 동일하게 내림
+    default_vol_mj = int(round(default_vol_mj_exact))
+
     if use_m3:
         input_vol = comma_input("연간 판매량 (㎥) - ⭐️제언된 목표량을 입력해보세요", default_vol_m3, "in_vol_m3")
-        sim_vol = input_vol * 42.563  
-        st.caption(f"ℹ️ 환산 열량: **{sim_vol:,.0f} MJ** (적용 열량: 42.563 MJ/㎥)")
+        # 기본값 그대로면 정확한 MJ 사용, 직접 고친 경우에만 ㎥ × 열량으로 환산
+        sim_vol = default_vol_mj_exact if input_vol == default_vol_m3 else input_vol * HEAT_MJ_PER_M3
+        st.caption(f"ℹ️ 환산 열량: **{sim_vol:,.0f} MJ** (적용 열량: {HEAT_MJ_PER_M3:g} MJ/㎥)")
     else:
-        default_vol_mj = default_vol_m3 * 42.563
-        sim_vol = comma_input("연간 판매량 (MJ) - ⭐️제언된 목표량을 입력해보세요", default_vol_mj, "in_vol_mj")
-        st.caption(f"ℹ️ 환산 부피: **{sim_vol / 42.563:,.0f} ㎥** (적용 열량: 42.563 MJ/㎥)")
+        input_mj = comma_input("연간 판매량 (MJ) - ⭐️제언된 목표량을 입력해보세요", default_vol_mj, "in_vol_mj")
+        sim_vol = default_vol_mj_exact if input_mj == default_vol_mj else input_mj
+        st.caption(f"ℹ️ 환산 부피: **{int(sim_vol / HEAT_MJ_PER_M3):,} ㎥** (적용 열량: {HEAT_MJ_PER_M3:g} MJ/㎥)")
     
     if group_sel == "복합용도":
         st.markdown("👉 **[복합용도] 가스 연간 판매액 및 판매원가 직접 입력**")
@@ -531,7 +537,7 @@ if st.session_state.run_sim:
             for g in range(1, 10001):  # 1등급부터 10000등급까지 가상 테스트
                 test_contrib = int(g * 22730 * (sim_jeon if is_residential else 1))
                 test_vol_m3 = float(g * op_hours)
-                test_vol_mj = test_vol_m3 * 42.563
+                test_vol_mj = test_vol_m3 * HEAT_MJ_PER_M3
                 test_rev = int(test_vol_mj * effective_sales_price)
                 test_cost = int(test_vol_mj * effective_purchase_price)
                 
@@ -633,9 +639,9 @@ if st.session_state.run_sim:
             
             st.subheader("💡 경제성 확보를 위한 제언")
             
-            req_vol_m3_30 = res['required_vol_30'] / 42.563
-            req_vol_m3_50 = res['required_vol_50'] / 42.563
-            sim_vol_m3 = sim_vol / 42.563
+            req_vol_m3_30 = res['required_vol_30'] / HEAT_MJ_PER_M3
+            req_vol_m3_50 = res['required_vol_50'] / HEAT_MJ_PER_M3
+            sim_vol_m3 = sim_vol / HEAT_MJ_PER_M3
             
             is_30_ok = sim_vol >= res['required_vol_30']
             is_50_ok = sim_vol >= res['required_vol_50']
@@ -772,7 +778,7 @@ if st.session_state.run_sim:
                     period = i + 1
                     current_dep = sim_inv / dep_period if (dep_period > 0 and period <= dep_period) else 0
                     current_ebit = (val_margin + val_basic) - val_sga - current_dep
-                    current_ni = current_ebit * (1 - TAX)
+                    current_ni = math.trunc(current_ebit * (1 - TAX))   # 엑셀 ROUNDDOWN과 동일
                     current_ocf = current_ni + current_dep
                     
                     pnl_dict[y] = [val_sales, val_cogs, val_margin, val_basic, val_maint, val_adm, val_sga, current_dep, current_ebit, current_ni, current_ocf]
