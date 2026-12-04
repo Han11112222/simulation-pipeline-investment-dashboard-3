@@ -321,6 +321,20 @@ with st.sidebar:
 
     locked = not st.session_state.edit_unlocked
 
+    # ---- 전당 사용량 별도 입력 (단순 시뮬레이션용 · 비밀번호 불필요) ----
+    st.subheader("🏠 전당 사용량 (시뮬레이션)")
+    sim_unit = st.radio("입력 단위", ["MJ/월", "㎥/월"], horizontal=True, key="sim_usage_unit")
+    sim_usage_input = st.number_input(f"전당 월 사용량 ({sim_unit})", min_value=0.0, value=0.0, step=1.0,
+                                      format="%.1f", key=f"sim_usage_{sim_unit}")
+    # 0이면 미적용(기존 기준값 사용)
+    sim_usage_mj = sim_usage_input if sim_unit == "MJ/월" else sim_usage_input * HEAT_MJ_PER_M3
+    if sim_usage_mj > 0:
+        st.caption(f"✅ 적용 중: 전당 월 **{sim_usage_mj:,.0f} MJ** (≈ {sim_usage_mj / HEAT_MJ_PER_M3:,.1f} ㎥)  \n"
+                   "연간 판매량 = 공급 전수 × 입력값 × 12개월")
+    else:
+        st.caption("0이면 적용하지 않고 기존 기준값을 사용합니다.")
+    st.markdown("---")
+
     st.subheader("📊 분석 기준")
     rate_pct = st.number_input("할인율 (%)", step=0.01, format="%.2f", key="rate_pct", disabled=locked)
     tax_pct = st.number_input("법인세율+주민세율 (%)", value=22.0, step=0.1, format="%.1f",
@@ -410,7 +424,7 @@ with col1:
         op_hours = op_hours_data[est_product][est_usage]
         st.caption(f"ℹ️ 참고 연간 가동시간: **{op_hours} 시간**")
         
-        if current_meter_grade > 0:
+        if current_meter_grade > 0 and sim_usage_mj <= 0:
             st.success(f"👉 **우측 '연간 판매량'에 예상치({current_meter_grade:,.0f}등급 × {op_hours:,}시간)가 자동 기입되었습니다.**")
             
         meter_est_placeholder = st.empty()
@@ -421,7 +435,16 @@ with col2:
     use_m3 = st.toggle("🔄 단위 환산 (㎥ 입력 활성화)", value=True)
     
     # 기본 판매량은 MJ를 기준값으로 보관 (㎥로 바꿨다가 되돌릴 때 생기는 반올림 오차 방지 → 사내 엑셀과 동일한 값)
-    if use_meter_estimator:
+    if sim_usage_mj > 0:
+        # 좌측 '전당 사용량(시뮬레이션)' 입력이 있으면 최우선 적용
+        default_vol_mj_exact = float(int(sim_jeon * sim_usage_mj * 12 + 1e-6))
+        st.warning(f"🧪 시뮬레이션 적용 중: 전당 월 {sim_usage_mj:,.0f} MJ × 12개월 × {sim_jeon:,}전 "
+                   f"= **{default_vol_mj_exact:,.0f} MJ** (≈ {int(default_vol_mj_exact / HEAT_MJ_PER_M3):,} ㎥)")
+        if sim_jeon <= 0:
+            st.caption("⚠️ '공급 전수'를 입력해야 판매량이 계산됩니다.")
+        if use_meter_estimator:
+            st.caption("ℹ️ 계량기 추정 판매량 대신 좌측 입력값을 사용합니다.")
+    elif use_meter_estimator:
         default_vol_mj_exact = float(current_meter_grade * op_hours) * HEAT_MJ_PER_M3
     elif group_sel == "가정용" and usage_mj(housing_type, selected_gas_type) is not None:
         # 가정용: 공급 전수 × 전당 월 사용량(MJ) × 12개월 (전수·주택유형을 바꾸면 기본값도 자동 갱신)
@@ -632,7 +655,7 @@ if st.session_state.run_sim:
             elif res['zombie_threshold_pct'] == float('inf'):
                 st.success("✅ 유지관리비가 0원으로 설정되어 있어 좀비 배관 전락 위험이 없습니다.")
             else:
-                st.warning(f"⚠️ 현재 설정된 판관비(유지비+관리비)가 향후 **약 {res['zombie_threshold_pct']:,.1f}% 이상 상승**하면, 감가상각 종료 후 적자로 전환되는 **'좀비 배관'**이 됩니다.")
+                st.warning(f"⚠️ 현재 설정된 판관비(유지비+관리비)가 향후 **약 {res['zombie_threshold_pct']:,.1f}% 이상 상승**하면, 감가상각 종료 후 적자로 전환되는 **좀비 배관**이 됩니다.")
                 st.info(f"👉 **수익 방어선:** 연간 총수익({res['margin']:,.0f}원) = 판관비 합계({res['sga']:,.0f}원) + 잉여 수익({res['margin'] - res['sga']:,.0f}원)")
                 
             st.divider()
